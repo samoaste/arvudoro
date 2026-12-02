@@ -2,16 +2,17 @@
 <html><head><meta charset="utf-8"><title>Rig sheet</title>
 <link rel="stylesheet" href="preview.css">
 <style>
-body{background:#0B120E;color:#E8EDE9;font:12px system-ui;margin:8px}
+body{background:#fff;color:#1d1d1f;font:12px system-ui;margin:8px}
 .row{display:flex;align-items:center;gap:4px;margin-bottom:4px}
 .row b{width:120px;flex:none}
-svg{width:110px;height:110px;background:#131C16}
+svg{width:var(--s,110px);height:var(--s,110px);background:#f5f5f7}
 </style></head><body>
 <script type="module">
 import { Figure } from '../src/frontend/rig.js';
 import { EXERCISES } from '../src/frontend/exercises.js';
 const only=new URLSearchParams(location.search).get('ids');
 const list=only?EXERCISES.filter(e=>only.split(',').includes(e.id)):EXERCISES;
+if(new URLSearchParams(location.search).get("s"))document.body.style.setProperty("--s",new URLSearchParams(location.search).get("s")+"px");
 const N=+(new URLSearchParams(location.search).get('n')||10);
 for(const ex of list){
   const row=document.createElement('div');row.className='row';row.innerHTML=`<b>${ex.id}</b>`;

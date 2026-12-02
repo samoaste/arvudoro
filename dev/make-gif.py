@@ -3,7 +3,7 @@ Needs the dev server: python3 -m http.server 8765 (from the project root)."""
 import subprocess, sys, tempfile, os
 from PIL import Image
 
-IDS = 'squat-press,gorilla-row,burpee,rope-bounce'
+IDS = 'kb-swing,kb-clean-press,goblet-squat,kb-pullover'
 N, DT, ROW_H, W = 60, 100, 260, 960
 out = tempfile.mktemp(suffix='.png')
 subprocess.run(['google-chrome', '--headless=new', '--disable-gpu', '--hide-scrollbars',

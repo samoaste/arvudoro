@@ -1,60 +1,48 @@
-// npm test — rotation rules and catalog sanity
+// npm test — workout picking and catalog sanity
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickExercises } from '../src/frontend/rotation.js';
-import { EXERCISES, EQUIPMENT } from '../src/frontend/exercises.js';
+import { buildWorkout } from '../src/frontend/rotation.js';
+import { EXERCISES, SLOTS } from '../src/frontend/exercises.js';
 
 test('catalog entries are complete', () => {
   const ids = new Set();
   for (const e of EXERCISES) {
     assert.ok(!ids.has(e.id), `duplicate id ${e.id}`); ids.add(e.id);
-    assert.ok(EQUIPMENT.includes(e.equipment), e.id);
+    assert.ok(SLOTS.includes(e.slot), `${e.id}: unknown slot ${e.slot}`);
     assert.ok(e.name.en && e.name.pt, e.id);
+    assert.ok(e.cues.en.length > 0 && e.cues.en.length <= 3, e.id);
     assert.equal(e.cues.en.length, e.cues.pt.length, e.id);
-    assert.ok(['reps', 'time'].includes(e.mode), e.id);
-    assert.ok(e.sets > 0 && e.amount > 0, e.id);
+    assert.ok(Number.isInteger(e.amount) && e.amount > 0, e.id);
+    assert.ok([undefined, 'R', '2'].includes(e.hold), e.id);
     assert.ok(e.frames.length >= 2, e.id);
   }
-  for (const eq of EQUIPMENT) assert.ok(EXERCISES.some((e) => e.equipment === eq), `no ${eq} moves`);
-});
-
-test('never repeats the previous group or a recent move', () => {
-  let recent = [];
-  for (let i = 0; i < 500; i++) {
-    const [id] = pickExercises(EXERCISES, recent, 1);
-    const ex = EXERCISES.find((e) => e.id === id);
-    if (recent.length) {
-      const prev = EXERCISES.find((e) => e.id === recent[0]);
-      assert.notEqual(ex.group, prev.group, `${prev.id} -> ${id}`);
-      assert.ok(!recent.slice(0, 8).includes(id), `${id} repeated too soon`);
-    }
-    recent = [id, ...recent].slice(0, 12);
+  for (const s of SLOTS) {
+    assert.ok(EXERCISES.filter((e) => e.slot === s).length >= 2, `slot ${s} needs at least two variations`);
   }
 });
 
-test('circuits have distinct moves and groups', () => {
+test('a workout has one move per slot, in order', () => {
   for (let i = 0; i < 200; i++) {
-    const ids = pickExercises(EXERCISES, [], 3);
-    const groups = ids.map((id) => EXERCISES.find((e) => e.id === id).group);
-    assert.equal(new Set(ids).size, 3);
-    assert.equal(new Set(groups).size, 3);
+    const ids = buildWorkout(EXERCISES, SLOTS);
+    assert.equal(ids.length, SLOTS.length);
+    ids.forEach((id, k) => assert.equal(EXERCISES.find((e) => e.id === id).slot, SLOTS[k]));
   }
 });
 
-test('tiny pools relax instead of failing', () => {
-  const rope = EXERCISES.filter((e) => e.equipment === 'rope');
-  let recent = [];
-  for (let i = 0; i < 20; i++) {
-    const ids = pickExercises(rope, recent, 3);
-    assert.equal(ids.length, 3);
-    recent = [...ids, ...recent];
+test('consecutive workouts change every slot', () => {
+  let prev = buildWorkout(EXERCISES, SLOTS);
+  for (let i = 0; i < 200; i++) {
+    const next = buildWorkout(EXERCISES, SLOTS, prev);
+    next.forEach((id, k) => assert.notEqual(id, prev[k], `slot ${SLOTS[k]} repeated ${id}`));
+    prev = next;
   }
-  assert.deepEqual(pickExercises([], [], 2), []);
 });
 
-test('exclude is honoured when possible (swap)', () => {
-  for (let i = 0; i < 100; i++) {
-    const [id] = pickExercises(EXERCISES, [], 1, ['burpee']);
-    assert.notEqual(id, 'burpee');
-  }
+test('single-option slots repeat instead of failing', () => {
+  const pool = EXERCISES.filter((e) => e.id === 'pushup' || e.slot === 'row');
+  const prev = ['pushup'];
+  const ids = buildWorkout(pool, ['row', 'push'], prev);
+  assert.equal(ids.length, 2);
+  assert.equal(ids[1], 'pushup');
+  assert.deepEqual(buildWorkout([], SLOTS), []);
 });

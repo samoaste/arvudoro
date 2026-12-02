@@ -5,8 +5,9 @@
 // (shin = thigh - knee), elbows fold forward (forearm = upper arm + elbow).
 // R limbs are the near side (bright), L limbs the far side (dim).
 //
-// A pose: { t, h, aR:[upper, elbow], aL, lR:[thigh, knee], lL, fR, fL, sR, sL, dx, dy, rope }
-// Missing fields fall back to STAND.
+// A pose: { t, h, aR:[upper, elbow], aL, lR:[thigh, knee], lL, fR, fL, sR, sL, dx, dy, kb }
+// Missing fields fall back to STAND. kb is the direction from the hand(s) to
+// the kettlebell's body (0 = hanging straight down).
 
 const L = { torso: 52, neck: 7, head: 10, thigh: 45, shin: 43, foot: 13, uarm: 31, farm: 29 };
 
@@ -16,7 +17,7 @@ export const STAND = {
   lR: [2, 0], lL: [-2, 0],
   fR: 90, fL: 90,
   sR: 1, sL: 1,           // arm length projection (arms swinging out of plane)
-  dx: 0, dy: 0, rope: 0,
+  dx: 0, dy: 0, kb: 0,
 };
 
 const rad = (d) => (d * Math.PI) / 180;
@@ -47,22 +48,16 @@ function solve(p) {
 }
 
 // Place the solved figure: anchor joint pinned at x = dx; lowest point on the
-// ground (+dy for jumps), or — for hanging moves — the hands pinned to the bar.
+// ground (+dy for jumps).
 export function place(p, ex) {
   const j = solve(p);
   const pts = Object.values(j);
-  let sx, sy;
-  if (ex.bar) {
-    sx = -j.haR[0] + p.dx;
-    sy = ex.bar - j.haR[1] + p.dy;
-  } else {
-    const a = j[ex.anchor || 'anR'];
-    sx = -a[0] + p.dx;
-    let minY = Infinity;
-    for (const q of pts) minY = Math.min(minY, q[1]);
-    minY = Math.min(minY, j.head[1] - L.head);
-    sy = -minY + p.dy;
-  }
+  const a = j[ex.anchor || 'anR'];
+  const sx = -a[0] + p.dx;
+  let minY = Infinity;
+  for (const q of pts) minY = Math.min(minY, q[1]);
+  minY = Math.min(minY, j.head[1] - L.head);
+  const sy = -minY + p.dy;
   for (const k in j) j[k] = [j[k][0] + sx, j[k][1] + sy];
   return j;
 }
@@ -71,12 +66,7 @@ export function lerpPose(a, b, k) {
   const out = {};
   for (const key in a) {
     const va = a[key], vb = b[key] ?? va;
-    if (key === 'rope') {
-      // the rope only ever turns forward: take the positive way round
-      out.rope = va + (((vb - va) % 360) + 360) % 360 * k;
-    } else {
-      out[key] = Array.isArray(va) ? va.map((x, i) => x + (vb[i] - x) * k) : va + (vb - va) * k;
-    }
+    out[key] = Array.isArray(va) ? va.map((x, i) => x + (vb[i] - x) * k) : va + (vb - va) * k;
   }
   return out;
 }
@@ -108,27 +98,28 @@ export function bounds(ex) {
       x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]);
     }
     y1 = Math.max(y1, j.head[1] + L.head);
-    if (ex.props?.includes('rope')) {
-      const r = ropePoint(j, p.rope);
-      x0 = Math.min(x0, r[0]); x1 = Math.max(x1, r[0]); y1 = Math.max(y1, r[1]);
+    if (ex.hold) {
+      const [x, y] = bellAt(j, p, ex);
+      x0 = Math.min(x0, x - KB.r); x1 = Math.max(x1, x + KB.r); y1 = Math.max(y1, y + KB.r);
     }
   };
   fs.forEach((f, i) => {
     probe(f.p);
     probe(lerpPose(f.p, fs[(i + 1) % fs.length].p, 0.5));
   });
-  if (ex.bar) y1 = Math.max(y1, ex.bar + 14);
   return { x0: x0 - 22, x1: x1 + 22, y0: -8, y1: y1 + 14 };
 }
 
-// The rope swings on a circle around the body; rope = angle in degrees
-// (0 = under the feet, 180 = overhead, going front-to-back).
-function ropePoint(j, a) {
-  const cx = (j.hip[0] + j.sh[0]) / 2;
-  const cy = (j.anR[1] + j.head[1]) / 2 + 4;
-  const ry = (j.head[1] + L.head - j.anR[1]) / 2 + 10;
-  const rx = 34;
-  return [cx + Math.sin(rad(a)) * rx, cy - Math.cos(rad(a)) * ry];
+// Kettlebell: a handle ring at the grip and the bell's body hanging off it.
+// hold 'R' = in the near hand, '2' = both hands (by the horns or the handle).
+const KB = { ring: 5.5, off: 15, r: 10 };
+function gripAt(j, ex) {
+  return ex.hold === '2'
+    ? [(j.haR[0] + j.haL[0]) / 2, (j.haR[1] + j.haL[1]) / 2]
+    : j.haR;
+}
+function bellAt(j, p, ex) {
+  return add(gripAt(j, ex), dir(p.kb, KB.off));
 }
 
 // ── rendering ───────────────────────────────────────────────────────────────
@@ -154,46 +145,36 @@ export class Figure {
     const b = bounds(ex);
     // One scale for every exercise so the figure never changes size; the
     // viewBox takes the element's aspect, and only unusually wide or tall
-    // moves (planks, the pull-up bar) zoom out.
+    // moves (lying down, planks) zoom out.
     const w = b.x1 - b.x0, h = b.y1 - b.y0;
     const r = this.svg.clientWidth && this.svg.clientHeight
       ? this.svg.clientWidth / this.svg.clientHeight
       : parseFloat(this.svg.dataset.aspect) || 1;   // hidden element: use the declared aspect
-    let H = Math.max(218, h);
+    let H = Math.max(this.minH ?? 218, h);
     let W = H * r;
     if (w > W) { W = w; H = W / r; }
     const cx = (b.x0 + b.x1) / 2;
     const top = b.y0 + H - 4;          // ground sits near the bottom edge
     this.svg.setAttribute('viewBox', `${cx - W / 2} ${-top} ${W} ${H}`);
-    const side = W;
     this.svg.replaceChildren();
     const g = (cls) => { const n = el('g', { class: cls }); this.svg.append(n); return n; };
-    this.svg.append(el('line', { class: 'rig-ground', x1: cx - side, x2: cx + side, y1: 0, y2: 0 }));
-    if (ex.bar) {
-      // pull-up frame behind the figure; the bar itself is seen end-on
-      this.svg.append(el('polyline', { class: 'rig-post', points: `-48,0 -48,${-ex.bar} 0,${-ex.bar}` }));
-    }
+    this.svg.append(el('line', { class: 'rig-ground', x1: cx - W, x2: cx + W, y1: 0, y2: 0 }));
     this.far = g('rig-far');
     this.body = g('rig-body');
     this.near = g('rig-near');
     const mk = (parent, name, attrs) => { const n = el(name, attrs); parent.append(n); return n; };
     this.n = {
-      rope: ex.props?.includes('rope') ? mk(this.far, 'path', { class: 'rig-rope' }) : null,
       legL: mk(this.far, 'polyline', { class: 'rig-limb' }),
       armL: mk(this.far, 'polyline', { class: 'rig-limb' }),
-      dbL: ex.props?.includes('db2') ? mk(this.far, 'g', { class: 'rig-db' }) : null,
       torso: mk(this.body, 'line', { class: 'rig-torso' }),
       head: mk(this.body, 'circle', { class: 'rig-head', r: L.head }),
       legR: mk(this.near, 'polyline', { class: 'rig-limb' }),
       armR: mk(this.near, 'polyline', { class: 'rig-limb' }),
-      dbR: ex.props?.some((p) => p === 'db1' || p === 'db2' || p === 'dbR') ? mk(this.near, 'g', { class: 'rig-db' }) : null,
-      bar: ex.bar ? mk(this.near, 'circle', { class: 'rig-bar', r: 4.5, cx: 0, cy: -ex.bar }) : null,
+      kb: ex.hold ? mk(this.near, 'g', { class: 'rig-kb' }) : null,
     };
-    for (const k of ['dbL', 'dbR']) {
-      if (!this.n[k]) continue;
-      this.n[k].append(el('line', { class: 'rig-db-handle', x1: -9, x2: 9, y1: 0, y2: 0 }));
-      this.n[k].append(el('rect', { class: 'rig-db-plate', x: -13, y: -6, width: 6, height: 12 }));
-      this.n[k].append(el('rect', { class: 'rig-db-plate', x: 7, y: -6, width: 6, height: 12 }));
+    if (this.n.kb) {
+      this.n.kbRing = mk(this.n.kb, 'circle', { class: 'rig-kb-ring', r: KB.ring });
+      this.n.kbBody = mk(this.n.kb, 'circle', { class: 'rig-kb-body', r: KB.r });
     }
     this.draw(0);
   }
@@ -211,33 +192,12 @@ export class Figure {
     n.torso.setAttribute('x1', j.hip[0]); n.torso.setAttribute('y1', -j.hip[1]);
     n.torso.setAttribute('x2', j.neck[0]); n.torso.setAttribute('y2', -j.neck[1]);
     n.head.setAttribute('cx', j.head[0]); n.head.setAttribute('cy', -j.head[1]);
-    const dbAt = (node, el, ha) => {
-      if (!node) return;
-      // handle runs across the forearm line
-      const ang = Math.atan2(-(ha[1] - el[1]), ha[0] - el[0]) * 180 / Math.PI + 90;
-      node.setAttribute('transform', `translate(${ha[0].toFixed(1)},${(-ha[1]).toFixed(1)}) rotate(${ang.toFixed(1)})`);
-    };
-    if (ex.props?.includes('db1')) {
-      // one bell held in both hands (swing, goblet)
-      const mid = [(j.haR[0] + j.haL[0]) / 2, (j.haR[1] + j.haL[1]) / 2];
-      dbAt(n.dbR, [(j.elR[0] + j.elL[0]) / 2, (j.elR[1] + j.elL[1]) / 2], mid);
-      n.dbR.setAttribute('transform', n.dbR.getAttribute('transform') + ' rotate(90)');
-    } else {
-      dbAt(n.dbR, j.elR, j.haR);
-      dbAt(n.dbL, j.elL, j.haL);
-    }
-    if (n.rope) {
-      // The rope is a U between the hands seen slightly from the side: a thin
-      // lens from the near hand out to the swing point and back to the far hand.
-      const r = ropePoint(j, p.rope);
-      const m = [(j.haR[0] + j.haL[0]) / 2, (j.haR[1] + j.haL[1]) / 2];
-      const vx = r[0] - m[0], vy = r[1] - m[1];
-      const len = Math.hypot(vx, vy) || 1;
-      const nx = -vy / len, ny = vx / len;                  // normal to the rope line
-      const bow = Math.min(18, len * 0.22);
-      const c = (s) => [m[0] + vx * 0.62 + nx * bow * s, m[1] + vy * 0.62 + ny * bow * s];
-      n.rope.setAttribute('d',
-        `M${P(j.haR)} Q${P(c(1))} ${P(r)} Q${P(c(-1))} ${P(j.haL)}`);
+    if (n.kb) {
+      const grip = gripAt(j, ex);
+      const ring = add(grip, dir(p.kb, 3));
+      const bell = bellAt(j, p, ex);
+      n.kbRing.setAttribute('cx', ring[0].toFixed(1)); n.kbRing.setAttribute('cy', (-ring[1]).toFixed(1));
+      n.kbBody.setAttribute('cx', bell[0].toFixed(1)); n.kbBody.setAttribute('cy', (-bell[1]).toFixed(1));
     }
   }
 

@@ -11,42 +11,39 @@
   <a href="CONTRIBUTING.md">Contribuir</a>
 </p>
 
-Cada pausa traz um exercício composto, animado passo a passo, que você faz com
-halteres, barra fixa, corda de pular ou o próprio corpo. Terminou as séries,
-escolhe o próximo e segue até a pausa acabar. Gratuito e de código aberto, feito pela [Arvucore](https://github.com/samoaste).
+Cada pausa é um treino curto de kettlebell: nove exercícios mostrados juntos
+num grid animado, feitos em sequência como uma série. Descanse e repita, em
+três séries. Gratuito e de código aberto.
 
 <p align="center">
-  <img src="docs/demo.gif" alt="Demonstrações animadas de agachamento com desenvolvimento, remada gorila, burpee e pular corda" width="720">
+  <img src="docs/demo.gif" alt="Demonstrações animadas de swing, clean e desenvolvimento, agachamento goblet e pullover com kettlebell" width="720">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/break-pt.png" width="240" alt="Pausa longa com circuito">
-  <img src="docs/screenshots/chooser-pt.png" width="240" alt="Escolhendo o próximo exercício">
+  <img src="docs/screenshots/break-pt.png" width="240" alt="Treino da pausa em grid">
+  <img src="docs/screenshots/rest-pt.png" width="240" alt="Descanso entre séries">
 </p>
 
 ## Recursos
 
 - **Timer**: foco, pausa curta, pausa longa e rodadas. Ícone na bandeja com o
   progresso, notificações, sons, janela sempre no topo e início automático.
-- **Pausas ativas**: 21 exercícios compostos (agachamento com desenvolvimento,
-  afundo reverso + rosca, stiff + crucifixo invertido, remada gorila,
-  thruster, man maker, burpee, barra + elevação de joelhos, pular corda…),
-  cada um com animação, séries × repetições ou séries por tempo, e dicas de
-  execução.
-- **Sem parar**: ao terminar um exercício, você escolhe o próximo entre três
-  sugestões animadas e emenda um no outro até a pausa acabar. Na pausa longa,
-  a primeira sugestão segue o circuito.
-- **Rodízio inteligente**: nunca repete o exercício em sequência nem o mesmo
-  grupo muscular em pausas seguidas, e só sorteia exercícios dos equipamentos
-  que você tem.
-- **Estatísticas**: pomodoros, minutos de foco, exercícios, repetições e dias
-  seguidos.
-- **Português do Brasil e inglês**, temas escuro e claro.
+- **Pausas com kettlebell**: cada pausa é um circuito de nove exercícios
+  (remada, clean, swing, agachamento, rosca, tríceps, pullover ou supino no
+  chão, halo ou abdominal, flexão ou desenvolvimento), todos com animação e
+  dicas de execução. Toque num exercício para vê-lo grande.
+- **Séries, não cronômetros**: faça o grid inteiro, toque em *Série feita*,
+  descanse e comece a próxima (três por padrão). O treino continua aberto se
+  o tempo da pausa acabar antes.
+- **Variedade**: 23 exercícios em nove grupos; cada grupo muda de uma pausa
+  para a outra.
+- **Estatísticas**: pomodoros, minutos de foco, repetições e dias seguidos.
+- **Português do Brasil e inglês**, temas escuro e claro, fonte do sistema.
 - **Privado**: sem conta e sem telemetria. Tudo fica no seu computador
   ([privacidade](PRIVACY.md)).
 
 Atalhos: <kbd>Espaço</kbd> inicia/pausa · <kbd>S</kbd> pula · <kbd>R</kbd>
-reinicia a etapa · <kbd>Enter</kbd> marca a série · <kbd>1</kbd>–<kbd>3</kbd> escolhe o próximo exercício · <kbd>Ctrl</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>,</kbd>
+reinicia a etapa · <kbd>Enter</kbd> marca a série / começa a próxima · <kbd>Esc</kbd> fecha o treino · <kbd>Ctrl</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>,</kbd>
 timer, estatísticas, ajustes.
 
 ## Download
@@ -77,7 +74,7 @@ webview nativa, com cerca de 10 MB.
 ```sh
 curl -fsSL https://tinyjs.app/install | sh   # uma vez
 tinyjs dev       # roda com hot reload
-npm test         # testes do rodízio e do catálogo (Node 22+)
+npm test         # testes do treino e do catálogo (Node 22+)
 tinyjs build     # empacota para o sistema atual
 ```
 
@@ -96,5 +93,4 @@ Respeite seus limites e pare se sentir dor.
 
 ## Licença
 
-[MIT](LICENSE). Fontes: Space Grotesk e IBM Plex, SIL Open Font License
-(`src/frontend/fonts/`). Sons e animações foram criados para este projeto.
+[MIT](LICENSE). Sons e animações foram criados para este projeto.

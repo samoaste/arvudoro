@@ -24,8 +24,7 @@ const DEFAULTS = {
   tickBreak: false,
   theme: 'system',
   language: 'auto',
-  equipment: ['dumbbell', 'bar', 'rope', 'body'],
-  circuitSize: 3,
+  series: 3,
 };
 
 const STR = {

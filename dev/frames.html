@@ -1,7 +1,5 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Rig frames</title>
-<link rel="stylesheet" href="../src/frontend/fonts.css">
-<link rel="stylesheet" href="../src/frontend/colors.css">
 <link rel="stylesheet" href="../src/frontend/style.css">
 <style>
 /* One row per animation frame, one cell per exercise; sliced into a GIF by dev/make-gif.py */
@@ -9,8 +7,8 @@ html,body{height:auto;overflow:visible;display:block}
 body{margin:0;background:var(--bg)}
 .row{display:flex;gap:0;height:260px}
 .cell{width:240px;height:260px;display:flex;flex-direction:column;align-items:center;padding:10px 10px 0}
-.cell svg{width:220px;height:200px;background:var(--surface);border:1px solid var(--border)}
-.cell span{font:500 14px/1 var(--arv-font-display);color:var(--text);margin-top:12px}
+.cell svg{width:220px;height:200px;background:var(--surface);border-radius:16px}
+.cell span{font:600 14px/1 var(--font);color:var(--text);margin-top:12px}
 </style></head><body>
 <script type="module">
 import { Figure } from '../src/frontend/rig.js';

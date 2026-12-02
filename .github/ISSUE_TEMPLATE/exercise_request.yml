@@ -1,11 +1,11 @@
 name: Exercise suggestion
-description: Propose a compound exercise for the break rotation
+description: Propose a kettlebell exercise for the break workouts
 labels: [exercise]
 body:
   - type: markdown
     attributes:
       value: |
-        Arvudoro only includes **compound** moves (several joints and muscle groups) that need at most dumbbells, a pull-up bar, a jump rope or bodyweight.
+        Arvudoro breaks are kettlebell workouts: every move uses one kettlebell (or bodyweight, like push-ups) and fits one workout slot (row, clean, swing, squat, biceps, triceps, chest, core, push).
   - type: input
     id: name
     attributes:
@@ -14,17 +14,10 @@ body:
     validations:
       required: true
   - type: dropdown
-    id: equipment
+    id: slot
     attributes:
-      label: Equipment
-      options: [Dumbbells, Pull-up bar, Jump rope, Bodyweight]
-    validations:
-      required: true
-  - type: dropdown
-    id: group
-    attributes:
-      label: Main focus
-      options: [Full body, Legs, Upper body, Posterior chain, Core, Cardio]
+      label: Workout slot
+      options: [Row, Clean, Swing, Squat, Biceps, Triceps, Chest, Core, Push]
     validations:
       required: true
   - type: textarea

@@ -17,41 +17,41 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/samoaste/arvudoro" alt="MIT license"></a>
 </p>
 
-Each break brings a compound exercise, animated step by step, that you can do
-with dumbbells, a pull-up bar, a jump rope or just your body. Finish your sets,
-pick the next move, and keep going until the break ends. Free and open source, by [Arvucore](https://github.com/samoaste).
+Each break is a short kettlebell workout: nine moves shown together in an
+animated grid, done back to back as one set, then rest and repeat for three
+sets. Free and open source.
 
 <p align="center">
-  <img src="docs/demo.gif" alt="Animated demonstrations of squat press, gorilla row, burpee and jump rope" width="720">
+  <img src="docs/demo.gif" alt="Animated demonstrations of a kettlebell swing, clean and press, goblet squat and pullover" width="720">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/timer.png" width="200" alt="Focus timer">
-  <img src="docs/screenshots/break.png" width="200" alt="Break with an exercise">
-  <img src="docs/screenshots/chooser.png" width="200" alt="Picking the next exercise">
+  <img src="docs/screenshots/timer-light.png" width="200" alt="Focus timer">
+  <img src="docs/screenshots/break.png" width="200" alt="Break workout grid">
+  <img src="docs/screenshots/rest.png" width="200" alt="Resting between sets">
   <img src="docs/screenshots/stats.png" width="200" alt="Stats">
 </p>
 
 ## Features
 
-- **Timer** — focus, short break, long break and rounds; tray icon with
+- **Timer**: focus, short break, long break and rounds; tray icon with
   progress, desktop notifications, sounds, always-on-top, auto-start options.
-- **Active breaks** — 21 compound moves (squat press, reverse lunge + curl,
-  RDL + rear delt raise, gorilla row, thruster, man maker, burpee, chin-up +
-  knee raise, jump rope…) with an animated demonstration, sets × reps or
-  timed sets, and form cues.
-- **Keep moving** — when you finish an exercise, pick the next one from three
-  animated suggestions and chain moves until the break is over. Long breaks
-  suggest a circuit first.
-- **Smart rotation** — never the same move twice in a row, never the same
-  muscle group back to back, filtered by the equipment you own.
-- **Stats** — pomodoros, focus minutes, exercises, reps and your day streak.
-- **English and Brazilian Portuguese**, dark and light themes.
-- **Private** — no account, no telemetry; everything stays on your computer
+- **Kettlebell breaks**: every break is a circuit of nine moves (row, clean,
+  swing, squat, curl, triceps, pullover or floor press, halo or sit-up,
+  push-up or press), each with an animated demonstration and form cues.
+  Tap a move to see it large.
+- **Sets, not timers**: go through the whole grid, tap *Set done*, rest, and
+  start the next set (three by default). The workout stays open if the break
+  clock runs out before you finish.
+- **Variety**: 23 moves across nine slots; every slot changes from one break
+  to the next.
+- **Stats**: pomodoros, focus minutes, reps and your day streak.
+- **English and Brazilian Portuguese**, dark and light themes, system font.
+- **Private**: no account, no telemetry; everything stays on your computer
   ([privacy](PRIVACY.md)).
 
 Keyboard: <kbd>Space</kbd> start/pause · <kbd>S</kbd> skip · <kbd>R</kbd>
-restart phase · <kbd>Enter</kbd> set done · <kbd>1</kbd>–<kbd>3</kbd> pick the next exercise · <kbd>Ctrl</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>,</kbd>
+restart phase · <kbd>Enter</kbd> set done / next set · <kbd>Esc</kbd> close the workout · <kbd>Ctrl</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>,</kbd>
 timer, stats, settings.
 
 ## Download
@@ -82,16 +82,16 @@ native webview, about 10 MB shipped.
 ```sh
 curl -fsSL https://tinyjs.app/install | sh   # once
 tinyjs dev       # run with hot reload
-npm test         # rotation and catalog tests (Node 22+)
+npm test         # workout and catalog tests (Node 22+)
 tinyjs build     # package for the current OS
 ```
 
 ```
 src/main.js                backend: timer state machine, tray, notifications, SQLite stats
-src/frontend/app.js        UI: views, break flow, settings, stats
-src/frontend/rig.js        stick-figure rig: forward kinematics + keyframe player
-src/frontend/exercises.js  exercise catalog (poses, dosage, cues in en/pt)
-src/frontend/rotation.js   exercise picking rules
+src/frontend/app.js        UI: views, workout sheet, settings, stats
+src/frontend/rig.js        stick-figure rig: forward kinematics, kettlebell, keyframe player
+src/frontend/exercises.js  kettlebell catalog by slot (poses, reps, cues in en/pt)
+src/frontend/rotation.js   workout picking rules
 dev/                       browser previews, GIF and social-image generators
 packaging/                 distribution channels and release checklist
 ```
@@ -111,5 +111,4 @@ your limits and stop if something hurts.
 
 ## License
 
-[MIT](LICENSE). Fonts: Space Grotesk and IBM Plex, SIL Open Font License
-(`src/frontend/fonts/`). Sounds and animations are original to this project.
+[MIT](LICENSE). Sounds and animations are original to this project.

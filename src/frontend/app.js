@@ -1,7 +1,7 @@
 import { Figure } from './rig.js';
-import { EXERCISES, EQUIPMENT, byId } from './exercises.js';
+import { EXERCISES, SLOTS, byId } from './exercises.js';
 import { t, setLang, getLang, resolveLang, translateDom } from './i18n.js';
-import { pickExercises as pick } from './rotation.js';
+import { buildWorkout } from './rotation.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g,
@@ -9,11 +9,10 @@ const esc = (s) => String(s).replace(/[&<>"']/g,
 
 let settings = null;
 let state = null;       // timer snapshot from the backend
-let recent = [];        // exercise ids, most recent first
-let plan = null;        // { kind: 'short'|'long', ids: [] } for the upcoming break
-let session = null;     // the break in progress
+let last = [];          // the previous workout's exercise ids
+let plan = null;        // { ids: [] } for the upcoming break
+let session = null;     // the workout in progress
 let view = 'timer';
-const figure = new Figure($('rig'));
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
@@ -63,298 +62,214 @@ const sound = {
   },
 };
 
-// ── exercise rotation ───────────────────────────────────────────────────────
+// ── workout plan ────────────────────────────────────────────────────────────
 
-function pool() {
-  return EXERCISES.filter((e) => settings.equipment.includes(e.equipment));
-}
-
-function pickExercises(n, exclude = []) {
-  return pick(pool(), recent, n, exclude);
-}
-
-function upcomingBreakKind() {
-  if (!state) return 'short';
-  if (state.phase === 'focus') return state.round >= state.rounds ? 'long' : 'short';
-  return state.phase;
+function planValid(p) {
+  return p && Array.isArray(p.ids) && p.ids.length === SLOTS.length && p.ids.every((id) => byId(id));
 }
 
 async function ensurePlan() {
-  const kind = upcomingBreakKind();
-  const size = kind === 'long' ? settings.circuitSize : 1;
-  const valid = plan && plan.kind === kind && plan.ids.length === size &&
-    plan.ids.every((id) => byId(id) && settings.equipment.includes(byId(id).equipment));
-  if (!valid) {
-    plan = { kind, ids: pickExercises(size) };
+  if (!planValid(plan)) {
+    plan = { ids: buildWorkout(EXERCISES, SLOTS, last) };
     await store('plan', plan);
   }
-  renderNext();
 }
 
-// ── break session ───────────────────────────────────────────────────────────
+// ── workout session ─────────────────────────────────────────────────────────
 
-// A break is open-ended: one exercise at a time, and after its last set the
-// user picks the next from a few suggestions, until the break ends. On long
-// breaks the planned circuit leads the suggestions (session.queue).
-async function startBreak() {
+// A break is one workout: every move once (a set), rest, repeat for
+// settings.series sets. It is not tied to the break's clock: if the break
+// ends mid-workout the sheet stays open until it's finished or closed.
+async function startWorkout() {
+  if (session) endWorkout();
   await ensurePlan();
-  const planned = plan.ids.slice();
-  session = { ids: [], idx: -1, done: [], logged: [], queue: planned.slice(1), choosing: false, choices: [], timer: null };
+  const ids = plan.ids.slice();
+  session = {
+    ids, total: settings.series ?? 3, set: 1, done: 0,
+    stage: 'work',        // work | rest | done
+    restAt: 0, logged: false, breakOver: false,
+  };
+  last = ids;
   plan = null;
+  await store('last', last);
   await store('plan', null);
-  if (planned.length) await beginExercise(planned[0]);
-  else renderBreak();
+  openSheet();
 }
 
-async function beginExercise(id) {
-  session.ids.push(id);
-  session.done.push(0);
-  session.logged.push(false);
-  session.idx = session.ids.length - 1;
-  session.queue = session.queue.filter((q) => q !== id);
-  session.choosing = false;
-  recent = [id, ...recent.filter((x) => x !== id)].slice(0, 12);
-  await store('recent', recent);
-  renderBreak();
+function finishSet() {
+  if (!session || session.stage !== 'work') return;
+  session.done++;
+  sound.play('set-done', 0.8);
+  if (session.done >= session.total) {
+    session.stage = 'done';
+    logWorkout();
+  } else {
+    session.stage = 'rest';
+    session.restAt = Date.now();
+  }
+  renderSheet();
 }
 
-// Three options: the next planned circuit move first (if any), then fresh picks
-// that skip everything already done this break.
-function buildChoices(skip = []) {
-  const allowed = new Set(pool().map((e) => e.id));
-  const lead = session.queue.filter((id) => allowed.has(id) && !skip.includes(id)).slice(0, 1);
-  const rest = pickExercises(3 - lead.length, [...session.ids, ...lead, ...skip]);
-  return [...lead, ...rest];
+function nextSet() {
+  if (!session || session.stage !== 'rest') return;
+  session.set++;
+  session.stage = 'work';
+  renderSheet();
 }
 
-function openChooser() {
+function onSheetAction() {
   if (!session) return;
-  session.choosing = true;
-  session.choices = buildChoices();
-  renderBreak();
+  if (session.stage === 'work') finishSet();
+  else if (session.stage === 'rest') nextSet();
+  else closeSheet();
 }
 
-function moreChoices() {
-  if (!session?.choosing) return;
-  const shown = session.choices;
-  let next = buildChoices(shown);
-  if (!next.length) next = buildChoices();   // pool exhausted: start over
-  session.choices = next;
-  renderBreak();
+function logWorkout() {
+  if (!session || session.logged || !session.done) return;
+  session.logged = true;
+  for (const id of session.ids) {
+    const ex = byId(id);
+    const sides = ex.perSide ? 2 : 1;
+    tiny.api.call('logExercise', {
+      exercise: id, sets: session.done, amount: session.done * ex.amount * sides, mode: 'reps',
+    }).catch(() => {});
+  }
 }
 
-function logProgress(i) {
-  if (!session || session.logged[i] || !session.done[i]) return;
-  const ex = byId(session.ids[i]);
-  const sides = ex.perSide ? 2 : 1;
-  session.logged[i] = true;
-  tiny.api.call('logExercise', {
-    exercise: ex.id, sets: session.done[i], amount: session.done[i] * ex.amount * sides, mode: ex.mode,
-  }).catch(() => {});
-}
-
-function endBreak() {
+function endWorkout() {
   if (!session) return;
-  stopSetTimer();
-  session.ids.forEach((_, i) => logProgress(i));
+  logWorkout();
   session = null;
-  figure.stop();
+  hideSheet();
+  renderTimer();
+}
+
+// ── sheet (the workout modal) ───────────────────────────────────────────────
+
+let minis = [];
+let detailFig = null;
+let sheetTimer = 0;
+
+const dose = (ex) => ex.perSide ? t('perSide', { n: ex.amount }) : t('reps', { n: ex.amount });
+
+function openSheet() {
+  if (!session) return;
+  // a focused Start/Pause behind the sheet would otherwise take the Enter key
+  document.activeElement?.blur?.();
+  $('sheet').hidden = false;
+  $('detail').hidden = true;
+  buildGrid();
+  renderSheet();
+  clearInterval(sheetTimer);
+  sheetTimer = setInterval(renderSheetClock, 500);
+  renderTimer();
+}
+
+function hideSheet() {
+  $('sheet').hidden = true;
+  clearInterval(sheetTimer);
   minis.forEach((m) => m.stop());
   minis = [];
+  detailFig?.stop();
 }
 
-function stopSetTimer() {
-  if (session?.timer) { clearInterval(session.timer); session.timer = null; }
+// Closing hides the sheet; once the break is over (or the workout is done)
+// it also ends the workout.
+function closeSheet() {
+  if (!session) { hideSheet(); return; }
+  if (session.stage === 'done' || session.breakOver || !isBreak(state?.phase)) endWorkout();
+  else { hideSheet(); renderTimer(); }
 }
 
-function markSet() {
-  const i = session.idx;
-  const ex = byId(session.ids[i]);
-  session.done[i] = Math.min(ex.sets, session.done[i] + 1);
-  sound.play('set-done', 0.7);
-  renderBreak();
-  if (session.done[i] >= ex.sets) {
-    logProgress(i);
-    // let the last set dot fill in, then offer what's next
-    setTimeout(() => { if (session && session.idx === i && !session.choosing) openChooser(); }, 700);
-  }
+function buildGrid() {
+  minis.forEach((m) => m.stop());
+  const grid = $('grid');
+  grid.innerHTML = session.ids.map((id) => {
+    const ex = byId(id);
+    return `<button class="cell" type="button" data-id="${esc(id)}">
+      <span class="cell-dose">${esc(ex.perSide ? t('perSideShort', { n: ex.amount }) : dose(ex))}</span>
+      <svg class="cell-rig" data-aspect="1.1" aria-hidden="true"></svg>
+      <span class="cell-name">${esc(exName(ex))}</span>
+    </button>`;
+  }).join('');
+  // load after layout so each figure takes its cell's real aspect
+  requestAnimationFrame(() => {
+    minis = [...grid.querySelectorAll('.cell-rig')].map((svg, k) => {
+      const f = new Figure(svg);
+      f.minH = 176;   // zoom in: the cells are small
+      f.load(byId(session.ids[k]));
+      f.play();
+      return f;
+    });
+  });
 }
 
-function onSetButton() {
+function renderSheet() {
+  if (!session || $('sheet').hidden) return;
+  const { stage, set, total } = session;
+  $('sheet').classList.toggle('resting', stage === 'rest');
+  $('sheetTitle').textContent = stage === 'done' ? t('workoutDone') : t('seriesOf', { n: set, total });
+  $('sheetAction').textContent = stage === 'work' ? t('finishSet')
+    : stage === 'rest' ? t('startSet', { n: set + 1 }) : t('close');
+  renderSheetClock();
+}
+
+function renderSheetClock() {
   if (!session) return;
-  const ex = byId(session.ids[session.idx]);
-  if (session.done[session.idx] >= ex.sets) return;
-  if (ex.mode === 'time') {
-    if (session.timer) return;
-    const endsAt = Date.now() + ex.amount * 1000;
-    const step = () => {
-      const left = endsAt - Date.now();
-      if (left <= 0) { stopSetTimer(); markSet(); return; }
-      $('setBtn').textContent = `${Math.ceil(left / 1000)} ${t('secs')}`;
-    };
-    session.timer = setInterval(step, 200);
-    renderBreak();   // Swap becomes Reset while the timed set runs
-    step();
-  } else {
-    markSet();
-  }
+  const sub = session.breakOver || !isBreak(state?.phase)
+    ? t('breakEnded')
+    : `${t(state.phase)} · ${fmt(state.remaining)}`;
+  $('sheetSub').textContent = sub;
+  const st = session.stage;
+  $('sheetStatus').classList.toggle('hint', st === 'work');
+  $('sheetStatus').textContent = st === 'rest' ? t('rest', { time: fmt(Date.now() - session.restAt + 999) })
+    : st === 'done' ? t('doneSummary', { n: session.done, moves: session.ids.length })
+    : session.set === 1 ? t('restHint', { n: session.ids.length }) : '';
 }
 
-function resetSets() {
-  if (!session || session.idx < 0 || session.choosing) return;
-  stopSetTimer();
-  session.done[session.idx] = 0;
-  renderBreak();
+function showDetail(id) {
+  const ex = byId(id);
+  const lang = getLang();
+  $('detail').hidden = false;
+  $('detailName').textContent = exName(ex);
+  $('detailDose').textContent = dose(ex);
+  $('detailCues').innerHTML = (ex.cues[lang] ?? ex.cues.en).map((c) => `<li>${esc(c)}</li>`).join('');
+  detailFig ??= new Figure($('detailRig'));
+  requestAnimationFrame(() => { detailFig.load(ex); detailFig.play(); });
 }
 
-async function swapExercise() {
-  if (!session || session.timer || session.idx < 0) return;
-  const i = session.idx;
-  const [id] = pickExercises(1, [...session.ids, ...session.queue]);
-  if (!id || id === session.ids[i]) return;
-  session.ids[i] = id;
-  session.done[i] = 0;
-  session.logged[i] = false;
-  recent = [id, ...recent.filter((x) => x !== id)].slice(0, 12);
-  await store('recent', recent);
-  renderBreak();
+function hideDetail() {
+  $('detail').hidden = true;
+  detailFig?.stop();
 }
 
 // ── rendering ───────────────────────────────────────────────────────────────
 
-const DIAL = 2 * Math.PI * 88;
+const DIAL = 2 * Math.PI * 90;
 
 function renderTimer() {
   if (!state) return;
   const brk = isBreak(state.phase);
   document.body.classList.toggle('is-break', brk);
-  $('focusPane').hidden = brk;
-  $('breakPane').hidden = !brk;
 
   const frac = state.total ? 1 - state.remaining / state.total : 0;
   $('time').textContent = fmt(state.remaining);
-  $('timeSm').textContent = fmt(state.remaining);
   $('phaseLabel').textContent = t(state.phase);
-  $('breakPhaseLabel').textContent = t(state.phase);
   $('roundLabel').textContent = t('round', { n: state.round, total: state.rounds });
+  $('rounds').innerHTML = Array.from({ length: state.rounds }, (_, k) =>
+    `<span class="${k < state.round - (state.phase === 'focus' ? 1 : 0) ? 'on' : ''}"></span>`).join('');
   $('dialFill').style.strokeDashoffset = String(DIAL * (1 - frac));
-  $('breakProgress').style.width = `${(frac * 100).toFixed(2)}%`;
 
   const fresh = state.remaining === state.total;
   $('toggleBtn').textContent = state.running ? t('pause') : fresh ? t('start') : t('resume');
-  $('toggleSmIcon').innerHTML = state.running
-    ? '<path d="M8 5v14M16 5v14"/>'
-    : '<path d="M7 5l12 7-12 7z"/>';
-  $('toggleSmBtn').title = state.running ? t('pause') : t('resume');
   document.title = state.running ? `${fmt(state.remaining)} · ${t(state.phase)}` : 'Arvudoro';
-}
 
-function renderNext() {
-  const kind = upcomingBreakKind();
-  if (!plan || !plan.ids.length) {
-    $('nextLabel').textContent = t('nextBreak');
-    $('nextName').textContent = pool().length ? '—' : t('noEquipment');
-    return;
+  const open = $('openWorkout');
+  open.hidden = !session || !$('sheet').hidden;
+  if (session) {
+    open.textContent = session.stage === 'done' ? t('reopenDone')
+      : t('openWorkout', { n: session.set, total: session.total });
   }
-  $('nextLabel').textContent = kind === 'long' && plan.ids.length > 1
-    ? t('nextCircuit', { n: plan.ids.length })
-    : t('nextBreak');
-  $('nextName').textContent = plan.ids.map((id) => exName(byId(id))).join(' → ');
-}
-
-let loadedId = null;
-let minis = [];
-
-function renderBreak() {
-  if (!session) return;
-  const choosing = session.choosing;
-  $('exercise').hidden = choosing || session.idx < 0;
-  $('chooser').hidden = !choosing;
-  if (choosing) { renderChooser(); return; }
-  minis.forEach((m) => m.stop());
-  minis = [];
-  if (session.idx < 0) return;
-
-  const i = session.idx;
-  const ex = byId(session.ids[i]);
-  const lang = getLang();
-
-  if (loadedId !== ex.id || !figure.raf) {
-    figure.load(ex);
-    figure.play();
-    loadedId = ex.id;
-  }
-
-  $('exStep').textContent = t('exerciseN', { n: i + 1 });
-  $('exGroup').textContent = t('groups')[ex.group] ?? ex.group;
-  $('exName').textContent = exName(ex);
-  $('exDose').textContent = dose(ex);
-  $('exCues').innerHTML = (ex.cues[lang] ?? ex.cues.en).map((c) => `<li>${esc(c)}</li>`).join('');
-
-  const done = session.done[i];
-  $('sets').innerHTML = Array.from({ length: ex.sets }, (_, k) =>
-    `<span class="set-dot ${k < done ? 'done' : k === done ? 'active' : ''}"></span>`).join('');
-
-  const finished = done >= ex.sets;
-  const btn = $('setBtn');
-  btn.disabled = finished || !!session.timer;
-  if (!session.timer) btn.textContent = ex.mode === 'time' ? t('startSet') : t('setDone');
-  // Swap before the first set; once a set is logged or a timed set is running
-  // the same button resets this exercise's sets, which frees Swap again.
-  const started = done > 0 || !!session.timer;
-  const alt = $('swapBtn');
-  alt.textContent = started ? t('resetSets') : t('swap');
-  alt.title = started ? t('resetSetsHint') : '';
-  alt.dataset.action = started ? 'reset' : 'swap';
-  alt.disabled = finished;
-  $('exStatus').textContent = finished ? t('allSetsDone') : t('setOf', { n: done + 1, total: ex.sets });
-
-  const next = session.queue[0];
-  $('exNext').hidden = !next;
-  if (next) $('exNext').textContent = `${t('nextUp')}: ${exName(byId(next))}`;
-}
-
-function dose(ex) {
-  const unit = ex.mode === 'time' ? t('secs') : ` ${t('reps')}`;
-  return t('sets', { sets: ex.sets, amount: `${ex.amount}${unit}` }) + (ex.perSide ? ` · ${t('perSide')}` : '');
-}
-
-function renderChooser() {
-  figure.stop();
-  minis.forEach((m) => m.stop());
-  const finished = session.done.filter((d, k) => d >= byId(session.ids[k]).sets).length;
-  $('chooserCount').textContent = t('doneThisBreak', { n: finished });
-  const box = $('choices');
-  if (!session.choices.length) {
-    box.innerHTML = `<p class="muted">${esc(t('noEquipment'))}</p>`;
-    minis = [];
-    return;
-  }
-  const hasLead = session.queue.includes(session.choices[0]);
-  box.innerHTML = session.choices.map((id, k) => {
-    const ex = byId(id);
-    const tag = k === 0 && hasLead ? `<span class="chip chip-accent">${esc(t('circuitNext'))}</span>` : '';
-    return `<button class="choice" data-id="${esc(id)}" type="button">
-      <svg class="choice-rig" data-aspect="1.35" aria-hidden="true"></svg>
-      <span class="choice-text">
-        <span class="choice-name">${esc(exName(ex))}</span>
-        <span class="choice-dose">${esc(dose(ex))}</span>
-        <span class="choice-tags"><span class="chip">${esc(t('groups')[ex.group] ?? ex.group)}</span>${tag}</span>
-      </span>
-      <kbd class="choice-key">${k + 1}</kbd>
-    </button>`;
-  }).join('');
-  minis = [...box.querySelectorAll('.choice-rig')].map((svg, k) => {
-    const f = new Figure(svg);
-    f.load(byId(session.choices[k]));
-    f.play();
-    return f;
-  });
-}
-
-function chooseAt(k) {
-  const id = session?.choosing && session.choices[k];
-  if (id) beginExercise(id);
 }
 
 function showView(v) {
@@ -362,8 +277,6 @@ function showView(v) {
   for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-selected', String(b.dataset.view === v));
   for (const s of document.querySelectorAll('.view')) s.hidden = s.id !== `view-${v}`;
   if (v === 'stats') renderStats();
-  if (v === 'timer' && session) renderBreak();
-  if (v !== 'timer') { figure.stop(); minis.forEach((m) => m.stop()); }
   $('tooltip').hidden = true;
 }
 
@@ -392,43 +305,29 @@ async function renderStats() {
   const tf = focus[today] ?? { n: 0, secs: 0 };
   const tm = moves[today] ?? { n: 0, reps: 0 };
 
-  const tile = (value, label, wide = false) =>
-    `<div class="tile${wide ? ' wide' : ''}"><div class="tile-value">${esc(value)}</div><div class="tile-label">${esc(label)}</div></div>`;
-  $('todayTiles').innerHTML =
-    tile(tf.n, t('pomodoros')) + tile(Math.round((tf.secs || 0) / 60), t('focusMin')) +
-    tile(tm.n, t('exercises')) + tile(tm.reps || 0, t('repsTotal')) +
-    tile(s.streak, t('streak'), true);
+  const num = (value, label) =>
+    `<div class="number"><div class="number-value">${esc(value)}</div><div class="number-label">${esc(label)}</div></div>`;
+  $('todayNumbers').innerHTML =
+    num(tf.n, t('pomodoros')) + num(Math.round((tf.secs || 0) / 60), t('focusMin')) + num(tm.reps || 0, t('repsTotal'));
 
-  const chart = (el, rows, pick, unitLabel) => {
-    const vals = days.map((d) => pick(rows[dayKey(d)]));
-    const max = Math.max(1, ...vals);
-    el.innerHTML = days.map((d, k) => {
-      const v = vals[k];
-      const key = dayKey(d);
-      const label = d.toLocaleDateString(locale, { weekday: 'short' }).replace('.', '');
-      const full = d.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'short' });
-      return `<div class="bar-col${key === today ? ' today' : ''}" data-tip="${esc(`${full}: ${v} ${unitLabel}`)}">
-        <span class="bar-val">${v || ''}</span>
-        <div class="bar${v ? '' : ' zero'}" style="height:${(v / max) * 84}%"></div>
-        <span class="bar-day">${esc(label)}</span>
-        <span class="bar-hit"></span>
-      </div>`;
-    }).join('');
-  };
-  chart($('chartFocus'), focus, (r) => r?.n ?? 0, t('pomodoros').toLowerCase());
-  chart($('chartMoves'), moves, (r) => r?.n ?? 0, t('exercises').toLowerCase());
-
-  $('topList').innerHTML = s.top.length
-    ? s.top.map((r) => {
-        const ex = byId(r.exercise);
-        return `<li><span>${esc(ex ? exName(ex) : r.exercise)}</span><span class="n">${esc(t('times', { n: r.n }))}</span></li>`;
-      }).join('')
-    : `<li class="empty">${esc(t('nothingYet'))}</li>`;
+  const vals = days.map((d) => focus[dayKey(d)]?.n ?? 0);
+  const max = Math.max(1, ...vals);
+  const unit = t('pomodoros').toLowerCase();
+  $('chartFocus').innerHTML = days.map((d, k) => {
+    const v = vals[k];
+    const key = dayKey(d);
+    const label = d.toLocaleDateString(locale, { weekday: 'narrow' });
+    const full = d.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'short' });
+    return `<div class="bar-col${key === today ? ' today' : ''}" data-tip="${esc(`${full}: ${v} ${unit}`)}">
+      <div class="bar${v ? '' : ' zero'}" style="height:${(v / max) * 80}%"></div>
+      <span class="bar-day">${esc(label)}</span>
+      <span class="bar-hit"></span>
+    </div>`;
+  }).join('');
 
   const tot = s.totals;
-  $('totalTiles').innerHTML =
-    tile(tot.pomodoros, t('pomodoros')) + tile(Math.round(tot.focusSecs / 60), t('focusMin')) +
-    tile(tot.exercises, t('exercises')) + tile(tot.reps, t('repsTotal'));
+  $('totalNumbers').innerHTML =
+    num(tot.pomodoros, t('pomodoros')) + num(tot.reps, t('repsTotal')) + num(s.streak, t('streak'));
 }
 
 function wireTooltips() {
@@ -456,9 +355,8 @@ const SCHEMA = [
     { key: 'longMin', type: 'range', min: 1, max: 60, unit: 'min', label: 'longLen' },
     { key: 'rounds', type: 'range', min: 1, max: 12, label: 'roundsLen' },
   ] },
-  { title: 'sExercise', rows: [
-    { key: 'equipment', type: 'chips', label: 'equipment' },
-    { key: 'circuitSize', type: 'range', min: 1, max: 5, label: 'circuitSize' },
+  { title: 'sWorkout', rows: [
+    { key: 'series', type: 'range', min: 1, max: 5, label: 'series' },
   ] },
   { title: 'sBehavior', rows: [
     { key: 'autoStartBreak', type: 'switch' },
@@ -487,7 +385,7 @@ const SCHEMA = [
 
 function renderSettings() {
   const form = $('settingsForm');
-  form.innerHTML = SCHEMA.map((sec) => `<fieldset><legend class="eyebrow">${esc(t(sec.title))}</legend>${
+  form.innerHTML = SCHEMA.map((sec) => `<fieldset><legend>${esc(t(sec.title))}</legend><div class="group">${
     sec.rows.map((r) => {
       const id = `set-${r.key}`;
       const label = esc(t(r.label ?? r.key));
@@ -507,13 +405,8 @@ function renderSettings() {
           <select id="${id}" data-key="${r.key}">${r.options.map(([val, key, raw]) =>
             `<option value="${val}" ${v === val ? 'selected' : ''}>${esc(raw ?? t(key))}</option>`).join('')}</select></div>`;
       }
-      if (r.type === 'chips') {
-        return `<div class="row" style="border:0;min-height:0;padding-bottom:0"><span class="label">${label}</span></div>
-          <div class="chips">${EQUIPMENT.map((eq) => `<label class="chip-check">
-            <input type="checkbox" data-equipment="${eq}" ${v.includes(eq) ? 'checked' : ''}><span>${esc(t(`eq_${eq}`))}</span></label>`).join('')}</div>`;
-      }
       return '';
-    }).join('')}</fieldset>`).join('');
+    }).join('')}</div></fieldset>`).join('');
 }
 
 async function saveSettings(patch) {
@@ -535,12 +428,15 @@ function applySettings(keys = null) {
       if (keys) renderSettings();
       renderAbout();
       renderTimer();
-      renderNext();
-      if (session) renderBreak();
+      if (session && !$('sheet').hidden) { buildGrid(); renderSheet(); }
     }
   }
   if (has('volume')) sound.volume();
-  if (has('equipment') || has('circuitSize') || has('rounds')) ensurePlan();
+  if (has('series') && session && session.stage !== 'done') {
+    session.total = Math.max(settings.series, session.set);
+    renderSheet();
+    renderTimer();
+  }
 }
 
 let systemDark = true;
@@ -559,11 +455,6 @@ function wireSettings() {
   });
   form.addEventListener('change', (e) => {
     const el = e.target;
-    if (el.dataset.equipment) {
-      const eq = [...form.querySelectorAll('[data-equipment]')].filter((x) => x.checked).map((x) => x.dataset.equipment);
-      saveSettings({ equipment: eq });
-      return;
-    }
     const key = el.dataset.key;
     if (!key) return;
     const value = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value;
@@ -601,6 +492,7 @@ function onMenu(id) {
   if (id === 'restart') tiny.api.call('reset');
   if (id === 'resetAll') tiny.api.call('resetAll');
   if (id.startsWith('view-')) showView(id.slice(5));
+  if (id.startsWith('view-') || id === 'about') { hideDetail(); if (!$('sheet').hidden) closeSheet(); }
   if (id === 'about') { showView('settings'); $('about').scrollIntoView(); }
 }
 
@@ -625,12 +517,16 @@ function onTick(s) {
 
 async function onPhaseEnd({ from, to, state: s, skipped }) {
   state = s;
-  if (isBreak(from)) endBreak();
+  if (isBreak(from) && session) {
+    // a workout in view outlives the break; one that's hidden or finished ends with it
+    if ($('sheet').hidden || session.stage === 'done') endWorkout();
+    else { session.breakOver = true; renderSheetClock(); }
+  }
   if (!skipped) sound.play(isBreak(to) ? 'focus-done' : 'break-done');
   if (isBreak(to)) {
     showView('timer');
     renderTimer();
-    await startBreak();
+    await startWorkout();
   } else {
     await ensurePlan();
     if (!skipped) toast(t('breakOver'));
@@ -679,7 +575,7 @@ async function boot() {
   const res = await tiny.api.call('boot', { frontendDir: dir, lang: early });
   settings = res.settings;
   state = res.state;
-  recent = (await tiny.store.get('recent').catch(() => null)) ?? [];
+  last = (await tiny.store.get('last').catch(() => null)) ?? [];
   plan = (await tiny.store.get('plan').catch(() => null)) ?? null;
 
   try {
@@ -711,37 +607,25 @@ async function boot() {
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-      if (!session || session.idx < 0) return;
-      if (session.choosing) { renderChooser(); return; }
-      figure.load(byId(session.ids[session.idx]));   // viewBox follows the new aspect
-      figure.play();
+      // each viewBox follows its element's new aspect
+      if (session && !$('sheet').hidden) minis.forEach((m, k) => { m.load(byId(session.ids[k])); m.play(); });
+      if (detailFig && !$('detail').hidden) { detailFig.load(detailFig.ex); detailFig.play(); }
     }, 150);
   });
 
   for (const b of document.querySelectorAll('.tab')) b.addEventListener('click', () => showView(b.dataset.view));
   $('toggleBtn').addEventListener('click', () => tiny.api.call('toggle'));
-  $('toggleSmBtn').addEventListener('click', () => tiny.api.call('toggle'));
   $('skipBtn').addEventListener('click', () => tiny.api.call('skip'));
-  $('skipSmBtn').addEventListener('click', () => tiny.api.call('skip'));
   $('restartBtn').addEventListener('click', () => tiny.api.call('reset'));
   $('updateBtn').addEventListener('click', installUpdate);
   $('updateLater').addEventListener('click', () => { $('updateBar').hidden = true; });
-  $('updateLater').title = t('later');
-  $('restartBtn').title = t('restart');
-  $('skipBtn').title = t('skip');
-  $('skipSmBtn').title = t('skip');
-  $('setBtn').addEventListener('click', onSetButton);
-  $('swapBtn').addEventListener('click', (e) =>
-    e.currentTarget.dataset.action === 'reset' ? resetSets() : swapExercise());
-  $('moreBtn').addEventListener('click', moreChoices);
-  $('choices').addEventListener('click', (e) => {
-    const b = e.target.closest('.choice');
-    if (b) beginExercise(b.dataset.id);
-  });
-  $('nextCard').addEventListener('click', async () => {
-    // reroll the preview
-    plan = null;
-    await ensurePlan();
+  $('openWorkout').addEventListener('click', openSheet);
+  $('sheetClose').addEventListener('click', closeSheet);
+  $('sheetAction').addEventListener('click', onSheetAction);
+  $('detailBack').addEventListener('click', hideDetail);
+  $('grid').addEventListener('click', (e) => {
+    const c = e.target.closest('.cell');
+    if (c) showDetail(c.dataset.id);
   });
   $('clearStats').addEventListener('click', async () => {
     const ok = await tiny.dialog.confirm(t('clearConfirm'), { detail: t('clearDetail') });
@@ -752,17 +636,22 @@ async function boot() {
     if (a) { e.preventDefault(); tiny.app.shell.open(a.href); }
   });
   document.addEventListener('keydown', (e) => {
+    const sheetOpen = !$('sheet').hidden;
+    if (e.key === 'Escape' && sheetOpen) {
+      e.preventDefault();
+      $('detail').hidden ? closeSheet() : hideDetail();
+      return;
+    }
     // focused controls handle their own keys (a button's Enter/Space is its click)
     if (e.target.closest('input, select, textarea, button, a') || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.code === 'Space') { e.preventDefault(); tiny.api.call('toggle'); }
+    if (e.key === 'Enter' && sheetOpen && $('detail').hidden) { e.preventDefault(); onSheetAction(); }
+    else if (e.code === 'Space') { e.preventDefault(); tiny.api.call('toggle'); }
     else if (e.key === 's') tiny.api.call('skip');
     else if (e.key === 'r') tiny.api.call('reset');
-    else if (session?.choosing && view === 'timer' && /^[1-3]$/.test(e.key)) chooseAt(+e.key - 1);
-    else if (e.key === 'Enter' && session && view === 'timer') session.choosing ? chooseAt(0) : onSetButton();
   });
 
   renderTimer();
-  if (isBreak(state.phase)) await startBreak();
+  if (isBreak(state.phase)) await startWorkout();
   else await ensurePlan();
 
   await sound.init();
